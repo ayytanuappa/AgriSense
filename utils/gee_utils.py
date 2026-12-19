@@ -1,3 +1,4 @@
+
 """
 AgriSense - Google Earth Engine (GEE) Sentinel-2 Pipeline
 Extracts COPERNICUS/S2_SR_HARMONIZED imagery, masks clouds and shadows,
@@ -23,24 +24,58 @@ class GEESentinelService:
 
     def __init__(self, project_id: Optional[str] = None):
         self.initialized = False
-        self.project_id = project_id or os.getenv("EE_PROJECT_ID") or os.getenv("EARTHENGINE_PROJECT")
+        self.project_id = (
+            project_id
+            or os.getenv("EE_PROJECT_ID")
+            or os.getenv("EARTHENGINE_PROJECT")
+        )
         self._initialize_gee()
 
     def _initialize_gee(self) -> bool:
-        """Attempts to initialize Earth Engine with project or default credentials."""
+        """Initialize Earth Engine using Streamlit or local credentials."""
+
         if not EE_AVAILABLE:
             self.initialized = False
             return False
 
         try:
-            if self.project_id:
-                ee.Initialize(project=self.project_id)
+            import streamlit as st
+
+            try:
+                secrets = st.secrets.get("gcp_service_account", {})
+                secret_project = st.secrets.get("EE_PROJECT_ID")
+            except Exception:
+                secrets = {}
+                secret_project = None
+
+            project = self.project_id or secret_project
+
+            if secrets:
+                email = secrets["client_email"]
+                private_key = secrets["private_key"]
+
+                credentials = ee.ServiceAccountCredentials(
+                    email,
+                    key_data=private_key
+                )
+
+                ee.Initialize(
+                    credentials,
+                    project=project
+                )
+
             else:
-                ee.Initialize()
+                if project:
+                    ee.Initialize(project=project)
+                else:
+                    ee.Initialize()
+
             self.initialized = True
             return True
-        except Exception:
+
+        except Exception as e:
             self.initialized = False
+            print(f"GEE initialization failed: {e}")
             return False
 
     def is_active(self) -> bool:
@@ -54,11 +89,25 @@ class GEESentinelService:
         SCL Values to mask:
         3 = Cloud shadow, 8 = Cloud medium prob, 9 = Cloud high prob, 10 = Cirrus
         """
+
         scl = image.select("SCL")
-        # Keep clear land (4), clear water (6), vegetation (5), unclassified/bare (7)
-        mask = scl.neq(3).And(scl.neq(8)).And(scl.neq(9)).And(scl.neq(10)).And(scl.neq(11))
-        # Reflectance scaling: Sentinel-2 SR is scaled by 10000
-        return image.updateMask(mask).divide(10000).copyProperties(image, ["system:time_start", "CLOUDY_PIXEL_PERCENTAGE"])
+
+        mask = (
+            scl.neq(3)
+            .And(scl.neq(8))
+            .And(scl.neq(9))
+            .And(scl.neq(10))
+            .And(scl.neq(11))
+        )
+
+        return (
+            image.updateMask(mask)
+            .divide(10000)
+            .copyProperties(
+                image,
+                ["system:time_start", "CLOUDY_PIXEL_PERCENTAGE"]
+            )
+        )
 
     def process_field_imagery(
         self,
@@ -68,19 +117,38 @@ class GEESentinelService:
         max_cloud_percent: float = 20.0,
         crop_name: str = "Paddy"
     ) -> Dict[str, Any]:
+
         """
         Executes Sentinel-2 processing pipeline for the given field polygon.
         If GEE is authenticated, queries COPERNICUS/S2_SR_HARMONIZED.
         Otherwise, activates realistic agronomic simulation engine.
         """
+
         if self.initialized:
             try:
-                return self._process_real_gee(polygon_coords, start_date, end_date, max_cloud_percent)
+                return self._process_real_gee(
+                    polygon_coords,
+                    start_date,
+                    end_date,
+                    max_cloud_percent
+                )
+
             except Exception as e:
-                # Log error and smoothly fall back to simulation
-                return self._process_simulated(polygon_coords, start_date, end_date, crop_name, error_reason=str(e))
+                return self._process_simulated(
+                    polygon_coords,
+                    start_date,
+                    end_date,
+                    crop_name,
+                    error_reason=str(e)
+                )
+
         else:
-            return self._process_simulated(polygon_coords, start_date, end_date, crop_name)
+            return self._process_simulated(
+                polygon_coords,
+                start_date,
+                end_date,
+                crop_name
+            )
 
     def _process_real_gee(
         self,
@@ -89,38 +157,56 @@ class GEESentinelService:
         end_date: str,
         max_cloud_percent: float
     ) -> Dict[str, Any]:
+
         """Executes real Google Earth Engine query and reducer operations."""
-        # Define field geometry
+
         roi = ee.Geometry.Polygon(polygon_coords)
 
-        # Query Copernicus Sentinel-2 Level-2A Harmonized Surface Reflectance
         collection = (
             ee.ImageCollection("COPERNICUS/S2_SR_HARMONIZED")
             .filterBounds(roi)
             .filterDate(start_date, end_date)
-            .filter(ee.Filter.lte("CLOUDY_PIXEL_PERCENTAGE", max_cloud_percent))
+            .filter(
+                ee.Filter.lte(
+                    "CLOUDY_PIXEL_PERCENTAGE",
+                    max_cloud_percent
+                )
+            )
             .sort("system:time_start", False)
         )
 
         count = collection.size().getInfo()
-        if count == 0:
-            raise ValueError(f"No cloud-free Sentinel-2 scenes found between {start_date} and {end_date} with <{max_cloud_percent}% cloud cover.")
 
-        # Get the least cloudy image or median composite
+        if count == 0:
+            raise ValueError(
+                f"No cloud-free Sentinel-2 scenes found between "
+                f"{start_date} and {end_date} with "
+                f"<{max_cloud_percent}% cloud cover."
+            )
+
         latest_img = ee.Image(collection.first())
         masked_composite = collection.map(self.mask_s2_clouds).median()
 
-        # Compute Indices on composite
-        # NDVI = (B8 - B4) / (B8 + B4)
-        ndvi = masked_composite.normalizedDifference(["B8", "B4"]).rename("NDVI")
-        # NDMI = (B8 - B11) / (B8 + B11)
-        ndmi = masked_composite.normalizedDifference(["B8", "B11"]).rename("NDMI")
-        # NDWI = (B3 - B8) / (B3 + B8)
-        ndwi = masked_composite.normalizedDifference(["B3", "B8"]).rename("NDWI")
+        ndvi = (
+            masked_composite
+            .normalizedDifference(["B8", "B4"])
+            .rename("NDVI")
+        )
+
+        ndmi = (
+            masked_composite
+            .normalizedDifference(["B8", "B11"])
+            .rename("NDMI")
+        )
+
+        ndwi = (
+            masked_composite
+            .normalizedDifference(["B3", "B8"])
+            .rename("NDWI")
+        )
 
         combined = ndvi.addBands(ndmi).addBands(ndwi)
 
-        # Zonal Reducers for mean, min, max
         stats = combined.reduceRegion(
             reducer=ee.Reducer.mean().combine(
                 reducer2=ee.Reducer.minMax(),
@@ -131,25 +217,73 @@ class GEESentinelService:
             maxPixels=1e9
         ).getInfo()
 
-        # Extract metadata from the representative image
         img_info = latest_img.getInfo()
         properties = img_info.get("properties", {})
-        time_start = properties.get("system:time_start", 0) / 1000
-        image_date = datetime.fromtimestamp(time_start).strftime("%Y-%m-%d")
-        scene_id = properties.get("PRODUCT_ID", img_info.get("id", "S2_SCENE"))
-        cloud_pct = float(properties.get("CLOUDY_PIXEL_PERCENTAGE", 5.0))
 
-        # Generate map tiles for each selectable index.
+        time_start = properties.get("system:time_start", 0) / 1000
+
+        image_date = datetime.fromtimestamp(
+            time_start
+        ).strftime("%Y-%m-%d")
+
+        scene_id = properties.get(
+            "PRODUCT_ID",
+            img_info.get("id", "S2_SCENE")
+        )
+
+        cloud_pct = float(
+            properties.get("CLOUDY_PIXEL_PERCENTAGE", 5.0)
+        )
+
         vis_styles = {
-            "NDVI": {"min": 0.0, "max": 0.85, "palette": ["#d7191c", "#fdae61", "#ffffbf", "#a6d96a", "#1a9641"]},
-            "NDMI": {"min": -0.2, "max": 0.6, "palette": ["#a6611a", "#dfc27d", "#f5f5f5", "#80cdc1", "#018571"]},
-            "NDWI": {"min": -0.5, "max": 0.5, "palette": ["#8c510a", "#dfc27d", "#f6e8c3", "#80cdc1", "#01665e"]},
+            "NDVI": {
+                "min": 0.0,
+                "max": 0.85,
+                "palette": [
+                    "#d7191c",
+                    "#fdae61",
+                    "#ffffbf",
+                    "#a6d96a",
+                    "#1a9641"
+                ]
+            },
+            "NDMI": {
+                "min": -0.2,
+                "max": 0.6,
+                "palette": [
+                    "#a6611a",
+                    "#dfc27d",
+                    "#f5f5f5",
+                    "#80cdc1",
+                    "#018571"
+                ]
+            },
+            "NDWI": {
+                "min": -0.5,
+                "max": 0.5,
+                "palette": [
+                    "#8c510a",
+                    "#dfc27d",
+                    "#f6e8c3",
+                    "#80cdc1",
+                    "#01665e"
+                ]
+            }
         }
-        index_images = {"NDVI": ndvi, "NDMI": ndmi, "NDWI": ndwi}
+
+        index_images = {
+            "NDVI": ndvi,
+            "NDMI": ndmi,
+            "NDWI": ndwi
+        }
+
         tile_urls = {
-            name: image.clip(roi).getMapId(vis_styles[name])["tile_fetcher"].url_format
+            name: image.clip(roi).getMapId(
+                vis_styles[name]
+            )["tile_fetcher"].url_format
             for name, image in index_images.items()
         }
+
         tile_url = tile_urls["NDVI"]
 
         mean_ndvi = float(stats.get("NDVI_mean", 0.65))
@@ -182,34 +316,96 @@ class GEESentinelService:
         crop_name: str,
         error_reason: Optional[str] = None
     ) -> Dict[str, Any]:
+
         """
         Generates authentic agronomic Sentinel-2 indices based on regional crop calendars.
         Ensures smooth evaluation and zero crashes when running in offline or hackathon mode.
         """
-        # Crop-based baseline parameters
+
         crop_baselines = {
-            "Paddy": {"ndvi": 0.72, "ndmi": 0.26, "ndwi": -0.18, "cloud": 3.8},
-            "Maize": {"ndvi": 0.68, "ndmi": 0.21, "ndwi": -0.24, "cloud": 4.2},
-            "Cotton": {"ndvi": 0.61, "ndmi": 0.16, "ndwi": -0.28, "cloud": 5.1},
-            "Groundnut": {"ndvi": 0.58, "ndmi": 0.14, "ndwi": -0.26, "cloud": 2.9},
-            "Chilli": {"ndvi": 0.64, "ndmi": 0.19, "ndwi": -0.22, "cloud": 4.5},
-            "Vegetables": {"ndvi": 0.66, "ndmi": 0.23, "ndwi": -0.20, "cloud": 3.4},
-            "Other": {"ndvi": 0.59, "ndmi": 0.17, "ndwi": -0.25, "cloud": 4.0}
+            "Paddy": {
+                "ndvi": 0.72,
+                "ndmi": 0.26,
+                "ndwi": -0.18,
+                "cloud": 3.8
+            },
+            "Maize": {
+                "ndvi": 0.68,
+                "ndmi": 0.21,
+                "ndwi": -0.24,
+                "cloud": 4.2
+            },
+            "Cotton": {
+                "ndvi": 0.61,
+                "ndmi": 0.16,
+                "ndwi": -0.28,
+                "cloud": 5.1
+            },
+            "Groundnut": {
+                "ndvi": 0.58,
+                "ndmi": 0.14,
+                "ndwi": -0.26,
+                "cloud": 2.9
+            },
+            "Chilli": {
+                "ndvi": 0.64,
+                "ndmi": 0.19,
+                "ndwi": -0.22,
+                "cloud": 4.5
+            },
+            "Vegetables": {
+                "ndvi": 0.66,
+                "ndmi": 0.23,
+                "ndwi": -0.20,
+                "cloud": 3.4
+            },
+            "Other": {
+                "ndvi": 0.59,
+                "ndmi": 0.17,
+                "ndwi": -0.25,
+                "cloud": 4.0
+            }
         }
 
-        base = crop_baselines.get(crop_name, crop_baselines["Paddy"])
-        # Add minor natural fluctuation
-        np.random.seed(int(datetime.now().strftime("%d%H%M")) % 1000)
+        base = crop_baselines.get(
+            crop_name,
+            crop_baselines["Paddy"]
+        )
+
+        np.random.seed(
+            int(datetime.now().strftime("%d%H%M")) % 1000
+        )
+
         variation = np.random.uniform(-0.03, 0.03)
 
-        mean_ndvi = float(np.clip(base["ndvi"] + variation, 0.25, 0.88))
-        min_ndvi = float(np.clip(mean_ndvi - 0.24, 0.15, 0.65))
-        max_ndvi = float(np.clip(mean_ndvi + 0.16, 0.40, 0.94))
-        mean_ndmi = float(np.clip(base["ndmi"] + variation * 0.8, -0.05, 0.45))
-        mean_ndwi = float(np.clip(base["ndwi"] - variation * 0.4, -0.50, 0.10))
+        mean_ndvi = float(
+            np.clip(base["ndvi"] + variation, 0.25, 0.88)
+        )
 
-        simulated_date = (datetime.now() - timedelta(days=2)).strftime("%Y-%m-%d")
-        scene_id = f"S2B_MSIL2A_{simulated_date.replace('-', '')}T050709_N0500_R019_T44QND"
+        min_ndvi = float(
+            np.clip(mean_ndvi - 0.24, 0.15, 0.65)
+        )
+
+        max_ndvi = float(
+            np.clip(mean_ndvi + 0.16, 0.40, 0.94)
+        )
+
+        mean_ndmi = float(
+            np.clip(base["ndmi"] + variation * 0.8, -0.05, 0.45)
+        )
+
+        mean_ndwi = float(
+            np.clip(base["ndwi"] - variation * 0.4, -0.50, 0.10)
+        )
+
+        simulated_date = (
+            datetime.now() - timedelta(days=2)
+        ).strftime("%Y-%m-%d")
+
+        scene_id = (
+            f"S2B_MSIL2A_{simulated_date.replace('-', '')}"
+            f"T050709_N0500_R019_T44QND"
+        )
 
         return {
             "source": "Sentinel-2 Realistic Agronomic Engine (Demo Mode)",
@@ -224,5 +420,8 @@ class GEESentinelService:
             "mean_ndwi": round(mean_ndwi, 3),
             "tile_url": None,
             "is_simulated": True,
-            "demo_notice": error_reason or "Google Earth Engine active in standalone demo mode."
+            "demo_notice": (
+                error_reason
+                or "Google Earth Engine active in standalone demo mode."
+            )
         }
