@@ -1,0 +1,47 @@
+[
+  {
+    "district": "Warangal Rural",
+    "mandal": "Geesugonda",
+    "village": "Geesugonda Village",
+    "lat": 17.9642,
+    "lon": 79.6245,
+    "primary_crops": ["Paddy", "Cotton", "Chilli"],
+    "soil_type": "Black Cotton Soil"
+  },
+  {
+    "district": "Karimnagar",
+    "mandal": "Thimmapur",
+    "village": "Nustulapur",
+    "lat": 18.3412,
+    "lon": 79.1620,
+    "primary_crops": ["Paddy", "Maize"],
+    "soil_type": "Red Sandy Loam"
+  },
+  {
+    "district": "Nalgonda",
+    "mandal": "Miryalaguda",
+    "village": "Aloor",
+    "lat": 16.8710,
+    "lon": 79.5620,
+    "primary_crops": ["Paddy", "Cotton"],
+    "soil_type": "Alluvial / Clay Loam"
+  },
+  {
+    "district": "Siddipet",
+    "mandal": "Gajwel",
+    "village": "Pragnapur",
+    "lat": 17.8480,
+    "lon": 78.6820,
+    "primary_crops": ["Maize", "Vegetables", "Groundnut"],
+    "soil_type": "Red Loam"
+  },
+  {
+    "district": "Nizamabad",
+    "mandal": "Armoor",
+    "village": "Perkit",
+    "lat": 18.7905,
+    "lon": 78.2915,
+    "primary_crops": ["Paddy", "Turmeric", "Maize"],
+    "soil_type": "Black Soil"
+  }
+]

@@ -1,0 +1,57 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <script>
+      const storageKey = "agrisense_auth_session";
+      let lastReportedValue;
+
+      function reportValue(value) {
+        const serializedValue = JSON.stringify(value);
+        if (serializedValue === lastReportedValue) return;
+        lastReportedValue = serializedValue;
+        window.parent.postMessage(
+          {
+            isStreamlitMessage: true,
+            type: "streamlit:setComponentValue",
+            value: value,
+          },
+          "*"
+        );
+      }
+
+      window.addEventListener("message", (event) => {
+        if (event.data.type !== "streamlit:render") return;
+
+        const args = event.data.args || {};
+        try {
+          if (args.clear) {
+            window.sessionStorage.removeItem(storageKey);
+            reportValue({ token: "", storage_available: true });
+            return;
+          }
+
+          if (typeof args.token_to_store === "string" && args.token_to_store) {
+            window.sessionStorage.setItem(storageKey, args.token_to_store);
+          }
+          reportValue({
+            token: window.sessionStorage.getItem(storageKey) || "",
+            storage_available: true,
+          });
+        } catch (error) {
+          reportValue({ token: "", storage_available: false });
+        }
+      });
+
+      window.parent.postMessage(
+        {
+          isStreamlitMessage: true,
+          type: "streamlit:componentReady",
+          apiVersion: 1,
+        },
+        "*"
+      );
+    </script>
+  </head>
+  <body></body>
+</html>

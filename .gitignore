@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+
+# Local database and private data
+*.db
+*.sqlite
+*.sqlite3
+
+# Backup files
+app_backup*.py
+app_before_*.py
+app_error_backup*.py
+
+# Credentials and secrets
+.env
+.env.*
+.streamlit/secrets.toml
+*credentials*.json
+*token*
+
+# Temporary files
+*.log
+.DS_Store
+
+# Private farm sample data
+assets/sample_field.geojson
+
+# Utility backups
+utils/*backup*.py
