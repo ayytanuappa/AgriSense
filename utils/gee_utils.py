@@ -1,17 +1,20 @@
 
 """
 AgriSense - Google Earth Engine (GEE) Sentinel-2 Pipeline
+
 Extracts COPERNICUS/S2_SR_HARMONIZED imagery, masks clouds and shadows,
 computes NDVI, NDMI, NDWI, zonal statistics, and generates Folium map tiles.
-Includes high-fidelity demo fallback if GEE credentials are not yet configured.
+
+Includes demo fallback when GEE credentials are unavailable.
 """
 
 import os
 from datetime import datetime, timedelta
-from typing import Dict, Any, List, Optional, Tuple
+from typing import Dict, Any, List, Optional
+
 import numpy as np
 
-# Try importing ee
+# Try importing Google Earth Engine
 try:
     import ee
     EE_AVAILABLE = True
@@ -24,98 +27,109 @@ class GEESentinelService:
 
     def __init__(self, project_id: Optional[str] = None):
         self.initialized = False
+
         self.project_id = (
             project_id
             or os.getenv("EE_PROJECT_ID")
             or os.getenv("EARTHENGINE_PROJECT")
         )
+
         self._initialize_gee()
 
-    
-def _initialize_gee(self) -> bool:
-    """Initialize Earth Engine and expose safe diagnostic errors."""
+    def _initialize_gee(self) -> bool:
+        """Initialize Earth Engine using Streamlit or local credentials."""
 
-    if not EE_AVAILABLE:
+        if not EE_AVAILABLE:
+            self.initialized = False
+            print("GEE initialization failed: earthengine-api is not installed.")
+
+            try:
+                import streamlit as st
+                st.error(
+                    "Google Earth Engine package is unavailable. "
+                    "Check requirements.txt for earthengine-api."
+                )
+            except Exception:
+                pass
+
+            return False
+
         try:
             import streamlit as st
-            st.error(
-                "Google Earth Engine package is unavailable. "
-                "Check requirements.txt for earthengine-api."
-            )
-        except Exception:
-            print("GEE initialization failed: earthengine-api unavailable.")
 
-        self.initialized = False
-        return False
+            secrets = st.secrets.get("gcp_service_account", {})
+            secret_project = st.secrets.get("EE_PROJECT_ID")
 
-    try:
-        import streamlit as st
+            project = self.project_id or secret_project
 
-        secrets = st.secrets.get("gcp_service_account", {})
-        secret_project = st.secrets.get("EE_PROJECT_ID")
-
-        project = self.project_id or secret_project
-
-        if secrets:
-            email = secrets.get("client_email")
-            private_key = secrets.get("private_key")
-
-            if not email or not private_key:
-                raise ValueError(
-                    "Service account email or private key is missing."
-                )
-
-            # Support both actual newlines and escaped newline characters.
-            private_key = private_key.replace("\\n", "\n").strip()
-
-            credentials = ee.ServiceAccountCredentials(
-                email,
-                key_data=private_key
-            )
-
-            ee.Initialize(
-                credentials,
-                project=project
-            )
-
-        else:
-            if project:
-                ee.Initialize(project=project)
-            else:
+            if not project:
                 raise ValueError("Earth Engine project ID is missing.")
 
-        # Verify that Earth Engine can actually make an API request.
-        ee.Number(1).getInfo()
+            if secrets:
+                email = secrets.get("client_email")
+                private_key = secrets.get("private_key")
 
-        self.initialized = True
-        return True
+                if not email or not private_key:
+                    raise ValueError(
+                        "Service account email or private key is missing."
+                    )
 
-    except Exception as e:
-        self.initialized = False
+                # Support actual newlines and escaped newline characters.
+                private_key = private_key.replace("\\n", "\n").strip()
 
-        error_message = (
-            f"GEE initialization failed: {type(e).__name__}: {e}"
-        )
+                credentials = ee.ServiceAccountCredentials(
+                    email,
+                    key_data=private_key
+                )
 
-        print(error_message)
+                ee.Initialize(
+                    credentials,
+                    project=project
+                )
 
-        try:
-            st.error(error_message)
-        except Exception:
-            pass
+            else:
+                # Local authentication fallback.
+                ee.Initialize(project=project)
 
-        return False
+            # Verify that Earth Engine can make an API request.
+            ee.Number(1).getInfo()
+
+            self.initialized = True
+            print("GEE initialized successfully.")
+
+            return True
+
+        except Exception as e:
+            self.initialized = False
+
+            error_message = (
+                f"GEE initialization failed: {type(e).__name__}: {e}"
+            )
+
+            print(error_message)
+
+            try:
+                st.error(error_message)
+            except Exception:
+                pass
+
+            return False
 
     def is_active(self) -> bool:
-        """Returns True if Earth Engine is actively authenticated and ready."""
+        """Returns True if Earth Engine is authenticated and ready."""
         return self.initialized
 
     @staticmethod
     def mask_s2_clouds(image: "ee.Image") -> "ee.Image":
         """
-        Masks clouds and cloud shadows in Sentinel-2 Surface Reflectance using SCL band.
-        SCL Values to mask:
-        3 = Cloud shadow, 8 = Cloud medium prob, 9 = Cloud high prob, 10 = Cirrus
+        Masks clouds and cloud shadows in Sentinel-2 Surface Reflectance.
+
+        SCL values masked:
+        3 = Cloud shadow
+        8 = Cloud medium probability
+        9 = Cloud high probability
+        10 = Cirrus
+        11 = Snow or ice
         """
 
         scl = image.select("SCL")
@@ -145,11 +159,11 @@ def _initialize_gee(self) -> bool:
         max_cloud_percent: float = 20.0,
         crop_name: str = "Paddy"
     ) -> Dict[str, Any]:
-
         """
-        Executes Sentinel-2 processing pipeline for the given field polygon.
-        If GEE is authenticated, queries COPERNICUS/S2_SR_HARMONIZED.
-        Otherwise, activates realistic agronomic simulation engine.
+        Executes Sentinel-2 processing.
+
+        Uses live GEE when authenticated.
+        Otherwise activates the simulated agronomic engine.
         """
 
         if self.initialized:
@@ -170,13 +184,12 @@ def _initialize_gee(self) -> bool:
                     error_reason=str(e)
                 )
 
-        else:
-            return self._process_simulated(
-                polygon_coords,
-                start_date,
-                end_date,
-                crop_name
-            )
+        return self._process_simulated(
+            polygon_coords,
+            start_date,
+            end_date,
+            crop_name
+        )
 
     def _process_real_gee(
         self,
@@ -185,7 +198,6 @@ def _initialize_gee(self) -> bool:
         end_date: str,
         max_cloud_percent: float
     ) -> Dict[str, Any]:
-
         """Executes real Google Earth Engine query and reducer operations."""
 
         roi = ee.Geometry.Polygon(polygon_coords)
@@ -213,7 +225,12 @@ def _initialize_gee(self) -> bool:
             )
 
         latest_img = ee.Image(collection.first())
-        masked_composite = collection.map(self.mask_s2_clouds).median()
+
+        masked_composite = (
+            collection
+            .map(self.mask_s2_clouds)
+            .median()
+        )
 
         ndvi = (
             masked_composite
@@ -248,7 +265,9 @@ def _initialize_gee(self) -> bool:
         img_info = latest_img.getInfo()
         properties = img_info.get("properties", {})
 
-        time_start = properties.get("system:time_start", 0) / 1000
+        time_start = properties.get(
+            "system:time_start", 0
+        ) / 1000
 
         image_date = datetime.fromtimestamp(
             time_start
@@ -312,11 +331,10 @@ def _initialize_gee(self) -> bool:
             for name, image in index_images.items()
         }
 
-        tile_url = tile_urls["NDVI"]
-
         mean_ndvi = float(stats.get("NDVI_mean", 0.65))
         min_ndvi = float(stats.get("NDVI_min", 0.35))
         max_ndvi = float(stats.get("NDVI_max", 0.82))
+
         mean_ndmi = float(stats.get("NDMI_mean", 0.22))
         mean_ndwi = float(stats.get("NDWI_mean", -0.25))
 
@@ -331,7 +349,7 @@ def _initialize_gee(self) -> bool:
             "max_ndvi": round(max_ndvi, 3),
             "mean_ndmi": round(mean_ndmi, 3),
             "mean_ndwi": round(mean_ndwi, 3),
-            "tile_url": tile_url,
+            "tile_url": tile_urls["NDVI"],
             "tile_urls": tile_urls,
             "is_simulated": False
         }
@@ -344,10 +362,8 @@ def _initialize_gee(self) -> bool:
         crop_name: str,
         error_reason: Optional[str] = None
     ) -> Dict[str, Any]:
-
         """
-        Generates authentic agronomic Sentinel-2 indices based on regional crop calendars.
-        Ensures smooth evaluation and zero crashes when running in offline or hackathon mode.
+        Generates simulated agronomic indices when GEE is unavailable.
         """
 
         crop_baselines = {
@@ -419,11 +435,19 @@ def _initialize_gee(self) -> bool:
         )
 
         mean_ndmi = float(
-            np.clip(base["ndmi"] + variation * 0.8, -0.05, 0.45)
+            np.clip(
+                base["ndmi"] + variation * 0.8,
+                -0.05,
+                0.45
+            )
         )
 
         mean_ndwi = float(
-            np.clip(base["ndwi"] - variation * 0.4, -0.50, 0.10)
+            np.clip(
+                base["ndwi"] - variation * 0.4,
+                -0.50,
+                0.10
+            )
         )
 
         simulated_date = (
@@ -435,7 +459,7 @@ def _initialize_gee(self) -> bool:
             f"T050709_N0500_R019_T44QND"
         )
 
-        return {
+        result = {
             "source": "Sentinel-2 Realistic Agronomic Engine (Demo Mode)",
             "satellite": "Copernicus Sentinel-2 (L2A MSI)",
             "scene_id": scene_id,
@@ -453,3 +477,5 @@ def _initialize_gee(self) -> bool:
                 or "Google Earth Engine active in standalone demo mode."
             )
         }
+
+        return result
