@@ -43,5 +43,32 @@
     "lon": 78.2915,
     "primary_crops": ["Paddy", "Turmeric", "Maize"],
     "soil_type": "Black Soil"
+  },
+ {
+    "district": "Khammam",
+    "mandal": "Sathupalli",
+    "village": "Sathupalli",
+    "lat": 17.2116,
+    "lon": 80.8388,
+    "primary_crops": ["Paddy", "Cotton", "Oil Palm"],
+    "soil_type": "Red Loam"
+  },
+  {
+    "district": "Mancherial",
+    "mandal": "Chennur",
+    "village": "Chennur",
+    "lat": 18.8548,
+    "lon": 79.7956,
+    "primary_crops": ["Cotton", "Paddy", "Maize"],
+    "soil_type": "Black Cotton Soil"
+  },
+  {
+    "district": "Vikarabad",
+    "mandal": "Tandur",
+    "village": "Tandur",
+    "lat": 17.2512,
+    "lon": 77.5844,
+    "primary_crops": ["Red Gram", "Cotton", "Maize"],
+    "soil_type": "Black Soil"
   }
 ]
