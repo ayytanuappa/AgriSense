@@ -31,52 +31,80 @@ class GEESentinelService:
         )
         self._initialize_gee()
 
-    def _initialize_gee(self) -> bool:
-        """Initialize Earth Engine using Streamlit or local credentials."""
+    
+def _initialize_gee(self) -> bool:
+    """Initialize Earth Engine and expose safe diagnostic errors."""
 
-        if not EE_AVAILABLE:
-            self.initialized = False
-            return False
-
+    if not EE_AVAILABLE:
         try:
             import streamlit as st
+            st.error(
+                "Google Earth Engine package is unavailable. "
+                "Check requirements.txt for earthengine-api."
+            )
+        except Exception:
+            print("GEE initialization failed: earthengine-api unavailable.")
 
-            try:
-                secrets = st.secrets.get("gcp_service_account", {})
-                secret_project = st.secrets.get("EE_PROJECT_ID")
-            except Exception:
-                secrets = {}
-                secret_project = None
+        self.initialized = False
+        return False
 
-            project = self.project_id or secret_project
+    try:
+        import streamlit as st
 
-            if secrets:
-                email = secrets["client_email"]
-                private_key = secrets["private_key"]
+        secrets = st.secrets.get("gcp_service_account", {})
+        secret_project = st.secrets.get("EE_PROJECT_ID")
 
-                credentials = ee.ServiceAccountCredentials(
-                    email,
-                    key_data=private_key
+        project = self.project_id or secret_project
+
+        if secrets:
+            email = secrets.get("client_email")
+            private_key = secrets.get("private_key")
+
+            if not email or not private_key:
+                raise ValueError(
+                    "Service account email or private key is missing."
                 )
 
-                ee.Initialize(
-                    credentials,
-                    project=project
-                )
+            # Support both actual newlines and escaped newline characters.
+            private_key = private_key.replace("\\n", "\n").strip()
 
+            credentials = ee.ServiceAccountCredentials(
+                email,
+                key_data=private_key
+            )
+
+            ee.Initialize(
+                credentials,
+                project=project
+            )
+
+        else:
+            if project:
+                ee.Initialize(project=project)
             else:
-                if project:
-                    ee.Initialize(project=project)
-                else:
-                    ee.Initialize()
+                raise ValueError("Earth Engine project ID is missing.")
 
-            self.initialized = True
-            return True
+        # Verify that Earth Engine can actually make an API request.
+        ee.Number(1).getInfo()
 
-        except Exception as e:
-            self.initialized = False
-            print(f"GEE initialization failed: {e}")
-            return False
+        self.initialized = True
+        return True
+
+    except Exception as e:
+        self.initialized = False
+
+        error_message = (
+            f"GEE initialization failed: {type(e).__name__}: {e}"
+        )
+
+        print(error_message)
+
+        try:
+            st.error(error_message)
+        except Exception:
+            pass
+
+        return False
 
     def is_active(self) -> bool:
         """Returns True if Earth Engine is actively authenticated and ready."""
