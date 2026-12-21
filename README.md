@@ -185,19 +185,6 @@ To test AgriSense with real farm conditions:
 
 ---
 
-## 💰 SEVA Innovation Budget Breakdown
-*(As submitted in the SEVA First Innovation Challenge Document)*
-
-| Component | Cost (₹) |
-|---|---|
-| Sentinel-2 Satellite Imagery & Multi-Spectral Analysis | **₹0** (Free Copernicus Open Access) |
-| Software Development Tools & Geospatial Libraries | **₹0** (Open Source Python Ecosystem) |
-| Dashboard & Basic Backend Hosting | **₹0 – ₹1,000** |
-| Custom Domain Registration | **₹0 – ₹1,000** |
-| Internet, Ground Testing & Calibration | **₹500 – ₹1,000** |
-| Contingency Fund | **₹500 – ₹1,000** |
-| **TOTAL ESTIMATED PROTOTYPE BUDGET** | **₹1,000 – ₹4,000** |
-
 ---
 
 ## ⚖️ Limitations & Agronomic Integrity
